@@ -1,0 +1,23 @@
+diff --git a/tools/omni/omni.cpp b/tools/omni/omni.cpp
+index 9998213..2009d0f 100644
+--- a/tools/omni/omni.cpp
++++ b/tools/omni/omni.cpp
+@@ -13781,6 +13781,9 @@ static bool duplex_decode_non_spoken_o5(omni_context * ctx_omni, common_params *
+ 
+     // an FC unit is complete once </unit> is written (spoken + non-spoken slots)
+     o5_window_unit_end(ctx_omni);
++    // Without this, FC units are recorded but the window never slides, and the
++    // session closes with context_full.
++    o5_window_enforce(ctx_omni);
+ 
+     omni::fc::FcOutputEvent ev;
+     ev.type = omni::fc::FcOutputEventType::UnitCommitted;
+@@ -14938,6 +14941,8 @@ bool stream_prefill(struct omni_context * ctx_omni, std::string aud_fname, std::
+             if (ok && !ctx_omni->fc_system_tools_block.empty()) {
+                 ok = append_text(ctx_omni->fc_system_tools_block) && flush_text_run();
+             }
++            // the window keeps everything before this and inserts what it saves here
++            ctx_omni->o5_window.prefix_end = ctx_omni->n_past;
+             feed_sym(omni::fc::Sym::ImEnd);
+ 
+             audition_stream_reset(ctx_omni->ctx_audio);

@@ -1,0 +1,73 @@
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index 4d4ecfc..22056e2 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -62,7 +62,7 @@ target_compile_features   (llama PRIVATE cxx_std_17) # don't bump
+ target_link_libraries(llama PUBLIC ggml)
+ 
+ if (BUILD_SHARED_LIBS)
+-    set_target_properties(llama PROPERTIES POSITION_INDEPENDENT_CODE ON)
++    set_target_properties(llama PROPERTIES POSITION_INDEPENDENT_CODE ON WINDOWS_EXPORT_ALL_SYMBOLS ON)
+     target_compile_definitions(llama PRIVATE LLAMA_BUILD)
+     target_compile_definitions(llama PUBLIC  LLAMA_SHARED)
+ endif()
+diff --git a/src/llama-mmap.h b/src/llama-mmap.h
+index 5b3e473..7daff2f 100644
+--- a/src/llama-mmap.h
++++ b/src/llama-mmap.h
+@@ -1,6 +1,7 @@
+ #pragma once
+ 
+ #include <cstdint>
++#include <string>
+ #include <memory>
+ #include <vector>
+ #include <cstdio>
+diff --git a/tools/omni/omni.h b/tools/omni/omni.h
+index 9fe7396..dcc5741 100644
+--- a/tools/omni/omni.h
++++ b/tools/omni/omni.h
+@@ -9,6 +9,7 @@
+ #include <thread>
+ #include <memory>
+ #include <vector>
++#include <filesystem>
+ #include <string>
+ #include <cstdio>
+ #include <cstdint>
+@@ -388,6 +389,22 @@ inline std::string omni_resolve_model_file(const std::string & dir, const std::s
+         closedir(d);
+     }
+     return best.empty() ? canonical : dir + "/" + best;
++#elif defined(_WIN32)
++    std::string best;
++    std::error_code ec;
++    for (const auto & ent : std::filesystem::directory_iterator(dir, ec)) {
++        const std::string name = ent.path().filename().string();
++        if (name.size() < 5 || name.compare(name.size() - 5, 5, ".gguf") != 0) {
++            continue;
++        }
++        if ((name.find("projector") != std::string::npos) != want_projector) {
++            continue;
++        }
++        if (best.empty() || name < best) {
++            best = name;
++        }
++    }
++    return best.empty() ? canonical : dir + "/" + best;
+ #else
+     return canonical;
+ #endif
+diff --git a/tools/omni/vision.cpp b/tools/omni/vision.cpp
+index e16b9d3..274ad78 100644
+--- a/tools/omni/vision.cpp
++++ b/tools/omni/vision.cpp
+@@ -3188,7 +3188,7 @@ struct image_manipulation {
+     // 缩小时核按比例放宽（抗锯齿）；先水平、再垂直，中间结果是 uint8；系数是 22 位定点。
+     // O5/o4.5 都用它对齐 HF 的 MiniCPMVImageProcessor。
+     static void pil_bicubic_resize(const vision_image_u8 & img, vision_image_u8 & dst, int target_width, int target_height) {
+-        constexpr int precision_bits = 32 - 8 - 2;
++        static constexpr int precision_bits = 32 - 8 - 2;
+         auto clip8 = [](int32_t v) -> uint8_t {
+             if (v >= (1 << precision_bits << 8)) {
+                 return 255;

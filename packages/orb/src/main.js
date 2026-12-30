@@ -11,6 +11,7 @@
 import { GeminiSession } from "./js/gemini.js";
 import { OpenAiSession } from "./js/openai.js";
 import { DaemonSession } from "./js/daemon.js";
+import { MiniCpmSession } from "./js/minicpm.js";
 import { ToolBridge } from "./js/tools.js";
 import { createOrb } from "./js/orb.js";
 import { FocusManager } from "./js/focus.js";
@@ -262,9 +263,14 @@ function applyVoxaConfig(cfg) {
   if (typeof v.model === "string" && v.model.trim()) SETTINGS.model = v.model.trim();
   if (typeof v.voiceName === "string" && v.voiceName.trim()) SETTINGS.voice = v.voiceName.trim();
   if (typeof v.thinkingLevel === "string") SETTINGS.thinkingLevel = v.thinkingLevel.trim();
-  // The orb speaks only through Gemini Live today; honor model/voice but flag a
-  // non-gemini provider rather than silently using the wrong backend.
-  if (typeof v.provider === "string" && v.provider) SETTINGS.provider = v.provider;
+  // The orb speaks through Gemini Live or the local MiniCPM-o server; flag any
+  // other provider rather than silently using the wrong backend.
+  SETTINGS.configProvider = ["openai", "daemon", "minicpm"].includes(v.provider) ? v.provider : "gemini";
+  SETTINGS.provider = store.voiceModel || SETTINGS.configProvider; // the orb's own choice wins
+  SETTINGS.minicpmUrl = typeof v.minicpmUrl === "string" ? v.minicpmUrl.trim() : "";
+  SETTINGS.minicpmNoConfirm = Array.isArray(v.minicpmNoConfirm) ? v.minicpmNoConfirm.filter((x) => typeof x === "string") : null;
+  SETTINGS.minicpmTools = Array.isArray(v.minicpmTools) ? v.minicpmTools.filter((x) => typeof x === "string") : null;
+  showModel();
   if (typeof v.openaiModel === "string" && v.openaiModel) SETTINGS.openaiModel = v.openaiModel;
   if (typeof v.openaiVoice === "string" && v.openaiVoice) SETTINGS.openaiVoice = v.openaiVoice;
   if (typeof v.daemonUrl === "string" && v.daemonUrl) SETTINGS.daemonUrl = v.daemonUrl;
@@ -363,6 +369,9 @@ const EXPANDED_DEFAULT = { w: 460, h: 520 };
 const store = {
   get key() { return localStorage.getItem("voxa.geminiKey") || ""; },
   set key(v) { localStorage.setItem("voxa.geminiKey", v); },
+  // "" = follow the app's settings, else "gemini" or "minicpm".
+  get voiceModel() { const v = localStorage.getItem("voxa.voiceModel"); return v === "gemini" || v === "minicpm" ? v : ""; },
+  set voiceModel(v) { if (v) localStorage.setItem("voxa.voiceModel", v); else localStorage.removeItem("voxa.voiceModel"); },
   get micId() { return localStorage.getItem("voxa.micId") || ""; },
   set micId(v) { localStorage.setItem("voxa.micId", v); },
   // Mic tuning (experiment from Settings). Constraints default ON to match the
@@ -647,12 +656,24 @@ function setState(next) {
   orb.setOrbState(next);
 }
 function setStatus(text) { els.status.textContent = text; }
+const VOICE_NAMES = { gemini: "Gemini", minicpm: "MiniCPM-o", openai: "OpenAI", daemon: "Local daemon" };
+// Which voice model answers, always visible: the local one and Gemini behave differently.
+function showModel() {
+  const el = document.getElementById("model");
+  if (!el) return;
+  const local = SETTINGS.provider === "minicpm" || SETTINGS.provider === "daemon";
+  const name = VOICE_NAMES[SETTINGS.provider] || VOICE_NAMES.gemini;
+  el.textContent = `${name} · ${local ? "local" : "cloud"}`;
+  el.title = `Voice model: ${name}${local ? ", running on this PC" : ", cloud"}. Click to change.`;
+  el.classList.toggle("local", local);
+}
 // Brand badge = the active assistant's name (soul name), shown letter-spaced like
 // the old "VOXA". Uppercased to match the badge styling.
 function setBrand(name) { if (els.brand && name) els.brand.textContent = String(name).toUpperCase(); }
 function setLine(text, who) {
   els.line.textContent = text;
   els.line.classList.toggle("user", who === "user");
+  els.line.classList.remove("err");
 }
 function describeError(err) {
   if (!err) return "";
@@ -665,8 +686,11 @@ function isAuthError(msg) {
   return /api key|apikey|api_key|unauthorized|unauthenticated|invalid credential|401|403/i.test(String(msg || ""));
 }
 function showSessionError(msg) {
-  lastSessionError = String(msg || "Session closed");
+  lastSessionError = String(msg || "Session closed").replace(/^Error: /, "");
   setLine(lastSessionError);
+  els.line.classList.add("err");
+  // The expanded view hides the line, so the reason must also be in the chat.
+  addMsg("tool", `✕ ${lastSessionError}`);
 }
 async function hydrateGeminiKeyFromHarness() {
   if (hydratedGeminiKey || store.key) return hydratedGeminiKey || store.key;
@@ -874,6 +898,25 @@ async function populateMicSel() {
   if (els.micSel.value !== store.micId) els.micSel.value = ""; // saved mic unplugged
 }
 
+// ── Voice model switch ─────────────────────────────────────────────────────
+const voiceModelSel = document.getElementById("voiceModelSel");
+function syncVoiceModelSel() {
+  voiceModelSel.options[0].textContent = `As in Settings (${VOICE_NAMES[SETTINGS.configProvider] || "Gemini"})`;
+  voiceModelSel.value = store.voiceModel;
+}
+voiceModelSel.addEventListener("change", () => {
+  store.voiceModel = voiceModelSel.value;
+  SETTINGS.provider = store.voiceModel || SETTINGS.configProvider || "gemini";
+  showModel();
+  if (session) stopSession();
+  setLine(`Now using ${VOICE_NAMES[SETTINGS.provider]}. Tap the orb.`);
+});
+document.getElementById("who").addEventListener("click", () => {
+  if (els.settings.classList.contains("hidden")) els.gear.click();
+  syncVoiceModelSel();
+  voiceModelSel.focus();
+});
+
 els.micSel.addEventListener("change", async () => {
   store.micId = els.micSel.value;
   if (session) {
@@ -936,6 +979,7 @@ async function openSettings() {
   buildControls();
   refreshControls();
   populateMicSel();
+  syncVoiceModelSel();
   if (TAURI) await growToSettings();
 }
 async function closeSettings() {
@@ -2257,6 +2301,8 @@ async function startSession() {
   await refreshVibeplayEnabled(); // gate in-orb playback on the vibeplay connector
   const provider = SETTINGS.provider || "gemini";
   let apiKey = store.key || hydratedGeminiKey;
+  const localVoice = SETTINGS.provider === "minicpm"; // runs on this PC, no key
+  if (localVoice) apiKey = "local";
   if (provider === "openai") apiKey = (localStorage.getItem("voxa.openaiKey") || "").trim();
   else if (provider === "gemini" && !apiKey) apiKey = await hydrateGeminiKeyFromHarness();
   if (provider === "gemini" && !apiKey) { starting = false; return askForKey(); }
@@ -2307,8 +2353,11 @@ async function startSession() {
     if (vibeplayEnabled || spotifyEnabled) localTools.push(...VOLUME_TOOLS);
     if (ambientMode) localTools.push(...AMBIENT_TOOLS);
   }
-  const Provider = provider === "openai" ? OpenAiSession : provider === "daemon" ? DaemonSession : GeminiSession;
-  session = new Provider({
+  const VoiceSession = localVoice ? MiniCpmSession : provider === "openai" ? OpenAiSession : provider === "daemon" ? DaemonSession : GeminiSession;
+  session = new VoiceSession({
+    url: SETTINGS.minicpmUrl,
+    tools: SETTINGS.minicpmTools,
+    noConfirm: SETTINGS.minicpmNoConfirm,
     apiKey,
     model: provider === "openai" ? (SETTINGS.openaiModel || "gpt-realtime") : SETTINGS.model,
     voice: provider === "openai" ? (SETTINGS.openaiVoice || "marin") : SETTINGS.voice,
@@ -2353,9 +2402,10 @@ async function startSession() {
           // session was closed/connecting — now that it's live, speak them.
           flushAlerts();
         } else if (s === "speaking") { setState("speaking"); setMusicDuck(true); setStatus("Speaking"); }
-        else if (s === "connecting") { setState("connecting"); setStatus("Connecting"); }
+        else if (s === "connecting") { setState("connecting"); setStatus(detail ? "Loading" : "Connecting"); if (detail) { setLine(detail); if (/^Loading/.test(detail)) addMsg("tool", detail); } }
         else if (s === "offline") {
-          const message = detail ? `Gemini session closed: ${detail}` : "Gemini session closed";
+          const who = localVoice ? "Local voice session" : "Gemini session";
+          const message = detail ? `${who} closed: ${detail}` : `${who} closed`;
           showSessionError(message);
           stopSession(true, { preserveLine: true });
           if (isAuthError(message)) {

@@ -3,7 +3,7 @@
 // (search by what you need) and use_tool (run what it found).
 
 const STOP = new Set("a an and any are at by can do for from get give i in is it me my of on or please show tell that the this to use what when which with you".split(" "));
-const SAME = { lights: "light", lamp: "light", song: "music", songs: "music", track: "music", tune: "music", todo: "task", todos: "task", notes: "note", twitter: "xcom", tweet: "xcom", temperature: "weather", rain: "weather", dollar: "currency", euro: "currency", exchange: "currency", screenshot: "screen", computer: "system", pc: "system", cpu: "system", memory: "memory", remember: "remember", internet: "web", running: "run", google: "web", online: "web", blinds: "blind", shutters: "blind" };
+const SAME = { lights: "light", lamp: "light", song: "music", songs: "music", track: "music", tune: "music", todo: "task", todos: "task", notes: "note", twitter: "xcom", tweet: "xcom", temperature: "weather", rain: "weather", dollar: "currency", euro: "currency", exchange: "currency", screenshot: "screen", computer: "system", pc: "system", cpu: "system", memory: "memory", remember: "remember", internet: "web", running: "run", codex: "agent", claude: "agent", copilot: "agent", google: "web", online: "web", blinds: "blind", shutters: "blind" };
 const stem = (w) => SAME[w] || w.replace(/(ies)$/, "y").replace(/([^s])s$/, "$1");
 const words = (s) => String(s || "").toLowerCase().replace(/[_\-./]/g, " ").replace(/[^a-z0-9ąćęłńóśźż ]/g, " ").split(/\s+/).filter((w) => w && !STOP.has(w)).map(stem);
 
@@ -38,7 +38,7 @@ export function searchTools(index, query, limit = 4) {
 export function describeTool(t) {
   const p = t.parameters?.properties || {}, req = new Set(t.parameters?.required || []);
   const args = Object.entries(p).slice(0, 8).map(([k, v]) => `${k}${req.has(k) ? "" : "?"}: ${v?.enum ? v.enum.slice(0, 8).join("|") : v?.type || "any"}`);
-  return { name: t.name, does: String(t.description || "").split(/(?<=\.)\s/)[0].slice(0, 140), args: args.join(", ") };
+  return { name: t.name, does: String(t.description || "").split(/(?<=\w{3}\.)\s/)[0].slice(0, 140), args: args.join(", ") };
 }
 
 const READS = /(^|_)(list|get|read|search|query|recall|status|now|forecast|today|summary|snapshot|top|recent|find|report|rate|price|whoami|my|dashboard|show|info|check|entity|topic|daily|display|displays|devices|sessions|projects|logs|stats|joke|advice|inspire|convert|gold|table|day|playing|vibes|album|albums|track|tracks|playlists|me|repos|repo|prs|issues|commits|ci|notifications|foreground|metrics|briefing|verify|images|news|all|focus|candidates)($|_)/;

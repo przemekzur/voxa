@@ -22,15 +22,18 @@ import { buildIndex, searchTools, describeTool, changesThings, FIND_TOOL, USE_TO
 const DEFAULT_URL = "ws://127.0.0.1:19095/backend";
 const LAUNCHER_URL = "http://127.0.0.1:19096"; // loads the model on demand and keeps the live log
 const START_TIMEOUT_MS = 60000;
+const SLOW_TOOL_MS = 1500;       // after this the model gets "still running" and the result follows
+const RELEASE_MS = 8000;         // the server needs a moment to let go of the last conversation
 const UNIT = 16000;              // samples per step: one second at 16 kHz
 const MAX_TOOL_CHARS = 6000;     // about 1,500 tokens of an 8K context
 const MAX_PROMPT_CHARS = 4000;
 const MAX_RESULT_CHARS = 1500;
-// Read-only or harmless by default: a small quantized model should not post, edit
-// tasks or switch devices unless the operator lists those tools on purpose.
+// Read-only or harmless by default, and only what people ask for out loud. A listed
+// tool that is merely close to the question gets called instead of find_tools, so a
+// wrong entry here costs more than a missing one.
 export const DEFAULT_TOOLS = [
-  "set_timer", "list_timers", "cancel_timer", "weather_now", "brain_query", "memory_search",
-  "list_projects", "list_ready_tasks", "wiki_summary", "sysstats_snapshot", "set_theme", "set_skin",
+  "set_timer", "list_timers", "cancel_timer", "weather_now", "list_focus_candidates",
+  "vibeplay_vibe", "spotify_play", "brain_query", "memory_search", "wiki_summary",
 ];
 
 // Pick the offered tools: wanted names only, in that order, within the size limit.
@@ -93,9 +96,10 @@ export function typeArgs(args, tool) {
 }
 
 const toolGuide = (n) =>
-  `TOOLS: You can use all ${n} of Voxa's tools, not only the ones listed below. If no listed tool fits, call find_tools with ` +
+  `TOOLS: You can use all ${n} of Voxa's tools, not only the ones listed below. Use a listed tool only if it does exactly what the user asked. Otherwise call find_tools with ` +
   "what you need, then use_tool with a name it returned. If you already know a tool's name, call use_tool with it right away. " +
-  "Never say that you don't have a tool unless find_tools found nothing. After a tool answers, tell the user the result.";
+  "Never say that you don't have a tool or no direct control unless find_tools found nothing: just search. After a tool answers, tell the user the result. " +
+  "Until it answers you know nothing: never guess or invent a result, say only that you are checking.";
 // Its own past refusals would teach the model to refuse again.
 const withoutRefusals = (s) => s.replace(/^[^\n:]{1,30}: [^\n]*\b(don't|do not|can't|cannot) (have|find|access)\b[^\n]*\btools?\b[^\n]*\n?/gim, "");
 
@@ -133,7 +137,7 @@ export class MiniCpmSession {
     this.provider = "minicpm"; this.mode = "open-mic";
     this.ws = null; this.mic = null; this.active = false; this.ready = false;
     this.player = new PcmPlayer(24000);
-    this._micMuted = false; this._heardAt = 0; this._saidAt = 0; this._pending = null; this._text = ""; this._id = 0; this._idle = null;
+    this._micMuted = false; this._pending = null; this._names = new Map(); this._running = 0; this._spoke = false; this._fresh = true; this._hold = false; this._text = ""; this._id = 0; this._idle = null;
     this._units = new UnitBuffer((u) => this._sendUnit(u));
   }
 
@@ -175,7 +179,7 @@ export class MiniCpmSession {
     });
     this.mic = new MicCapture({
       ...this.audio, deviceId: this.micDeviceId,
-      onFrame: (pcm) => { if (!this._micMuted && rms(pcm) > 600) this._heardAt = Date.now(); this._units.push(pcm, this._micMuted); },
+      onFrame: (pcm) => { if (!this._micMuted && rms(pcm) > 600) this._heard(); this._units.push(pcm, this._micMuted); },
       onLevel: (l) => this.on.status(undefined, undefined, this._micMuted ? 0 : l),
     });
     try { await this.mic.start(); } catch (e) { this._log("microphone failed: " + (e?.name || "") + " " + (e?.message || "")); this.stop(false); throw new Error("Microphone problem: " + (e?.name === "NotAllowedError" ? "Voxa is not allowed to use it. Check Windows privacy settings." : e?.message || e?.name || e)); }
@@ -186,13 +190,14 @@ export class MiniCpmSession {
   // Ask the launcher to load the model, and wait until it answers. Every reason
   // for not starting (no memory, in use, launcher off) becomes a plain message.
   async _ensureModel() {
-    const until = Date.now() + START_TIMEOUT_MS;
+    const until = Date.now() + START_TIMEOUT_MS, freeBy = Date.now() + RELEASE_MS;
     while (this.active) {
       let s;
       try { s = await (await fetch(this.launcherUrl + "/engine/start", { method: "POST", body: "{}" })).json(); }
       catch { this._launcher = false; return; } // the launcher is optional: try the server itself
       this._launcher = true;
       if (s.state === "ready") return;
+      if (s.state === "in_use" && Date.now() < freeBy) { await new Promise((r) => setTimeout(r, 500)); continue; }
       if (s.state === "in_use") throw new Error("The local model is busy in another window. Stop that conversation first.");
       if (s.state !== "starting") throw new Error(s.why || "The local model did not start.");
       if (Date.now() > until) throw new Error("The local model took too long to start.");
@@ -211,6 +216,10 @@ export class MiniCpmSession {
     switch (m.type) {
       case "response.spoken.delta": {
         const t = (m.steps || []).map((s) => s.text || "").join("");
+        // "Let me check" may be said while a tool runs. A second sentence before the
+        // result is a guess, so it is not played.
+        if (this._fresh && (t || m.audio)) { this._fresh = false; this._hold = this._running > 0 && this._spoke; if (this._hold) this._log("held back a guess"); }
+        if (this._hold) break;
         if (t) { this._text += t; this.on.assistantText(this._text.trim()); }
         if (typeof m.audio === "string" && !this.muted) {
           this.player.enqueue(base64FloatToInt16(m.audio));
@@ -220,7 +229,7 @@ export class MiniCpmSession {
         break;
       }
       case "response.spoken.end":
-        if (m.reason === "listen" || m.reason === "turn_eos") { if (this._text) this._saidAt = Date.now(); this._text = ""; this._whenQuiet(); }
+        if (m.reason === "listen" || m.reason === "turn_eos") { if (!this._fresh && this._running) this._spoke = true; this._fresh = true; this._hold = false; this._asked(this._text); this._text = ""; this._whenQuiet(); }
         break;
       case "response.tool_call.done": this._tool(m); break;
       case "session.closed":
@@ -264,12 +273,24 @@ export class MiniCpmSession {
       return this._reply(m, { error: `There is no tool called ${name}.`, ...(near.length ? { closest: near, next: "Call use_tool with one of these if it fits." } : {}) });
     }
     args = typeArgs(args, known);
+    // Say what is missing before the operator is asked to approve a call that would fail.
+    const missing = (known.parameters?.required || []).filter((k) => args[k] === undefined || args[k] === "");
+    if (missing.length) {
+      this._log(`tool ${name}: missing ${missing.join(", ")}`);
+      return this._reply(m, { error: `Not run. Missing: ${missing.join(", ")}.`, next: this._howToFill(missing) });
+    }
     const local = this._local.get(name);
     const ask = this._needsYes(name, args, !!local);
     if (ask) { this.on.tool(name, args, "running"); this.on.tool(name, args, "error", "waiting for your yes"); return this._reply(m, { needs_confirmation: ask }); }
     this.on.tool(name, args, "running");
     if (local) { try { out = { result: await local.handler(args) }; } catch (e) { out = { error: String(e?.message || e) }; } }
-    else if (this.toolBridge) out = await this.toolBridge.call(name, args);
+    else if (this.toolBridge) {
+      // Left without a reply, the model invents one. So a slow tool answers "still
+      // running" at once, and its result follows as an event.
+      const slow = setTimeout(() => { this._reply(m, { status: "still running", note: "There is no result yet. Say only that you are waiting for it. It arrives by itself: do not call the tool again." }); m = { ...m, late: name }; }, SLOW_TOOL_MS);
+      if (!this._running++) this._spoke = false;
+      try { out = await this.toolBridge.call(name, args); } finally { clearTimeout(slow); this._running--; }
+    }
     else out = { error: "no tool bridge" };
     if (!out.error && typeof out.result === "string") {
       let d; try { d = JSON.parse(out.result); } catch {}
@@ -278,21 +299,55 @@ export class MiniCpmSession {
     if (out.image) out = { result: "This model cannot view pictures in a voice session." };
     this.on.tool(name, args, out.error ? "error" : "done", out.error || out.result);
     this._log(`tool ${name}: ${out.error ? "error" : "done"}`);
+    if (!out.error) out = { ...out, result: this._shorten(out.result) };
     this._reply(m, out.error ? { error: out.error } : out.result);
   }
 
+  // People know names, not ids: point the model at the tool that lists them.
+  _howToFill(missing) {
+    const has = (n) => this._index?.docs.some((d) => d.tool.name === n);
+    return missing.map((k) => {
+      if (!/id$/i.test(k)) return `${k}: write it yourself from what the user said.`;
+      const list = `list_${k.replace(/_?id$/i, "").replace(/([a-z])([A-Z])/g, "$1_$2").toLowerCase()}s`;
+      return `${k}: never ask the user for an id. Call ${has(list) ? `use_tool with ${list}` : "find_tools for a list"} now, then ask which one by name if it is not clear.`;
+    }).join(" ");
+  }
+
+  // Only a spoken question counts as asking, and each new question needs a new answer:
+  // a "yes" said before the question must not approve what it turns out to be.
+  _asked(text) { if (this._pending && /\?/.test(text || "")) { this._pending.asked = true; this._pending.answered = false; } }
+
+  // The operator spoke. It answers a waiting question only if that question was
+  // already said and Voxa's own voice is not what the microphone picks up.
+  _heard() { if (this._pending?.asked && !this.player.playing) this._pending.answered = true; }
+
   // Remote tools that change something run only after the operator was asked and
-  // then said something. The same call twice in a row is not a yes.
+  // then said something. The same call twice in a row is not a yes. The model may
+  // speak again ("Got it") between the answer and the call.
   _needsYes(name, args, isLocal) {
     if (isLocal || this.noConfirm.has(name) || !changesThings(name)) return "";
     const key = name + JSON.stringify(args), p = this._pending;
-    if (p?.key === key && this._saidAt > p.at && this._heardAt > this._saidAt && Date.now() - p.at < 60000) { this._pending = null; return ""; }
+    if (p?.key === key && p.answered && Date.now() - p.at < 60000) { this._pending = null; return ""; }
     if (p?.key !== key || Date.now() - p.at >= 60000) this._pending = { key, at: Date.now() };
-    return `Not done yet. Ask the user out loud: "Shall I run ${name.replace(/_/g, " ")}?" Wait for the answer. Only after a clear yes, make the same call again.`;
+    // Say names, never ids: a wrong project must be audible before the yes.
+    const what = Object.values(args || {}).filter((v) => ["string", "number"].includes(typeof v)).map((v) => this._names.get(String(v)) || v)
+      .filter((v) => !/^[0-9a-f-]{20,}$/i.test(v)).join(", ").slice(0, 100);
+    return `Not done yet. Ask the user out loud: "Shall I run ${name.replace(/_/g, " ")}${what ? `, ${what}` : ""}?" Wait for the answer. Only after a clear yes, make the same call again.`;
+  }
+
+  // Long lists of records are cut to names and ids, so the last one fits too.
+  _shorten(result) {
+    let rows = result;
+    if (typeof rows === "string") { try { rows = JSON.parse(rows); } catch { return result; } }
+    if (!Array.isArray(rows) || !rows.length || !rows.every((r) => r && typeof r === "object" && (r.name || r.title))) return result;
+    for (const r of rows) if (r.id) this._names.set(String(r.id), String(r.name || r.title));
+    const text = typeof result === "string" ? result : JSON.stringify(result);
+    return text.length <= MAX_RESULT_CHARS ? result : rows.map((r) => [r.name || r.title, r.status, r.id && `id ${r.id}`].filter(Boolean).join(", ")).join("\n");
   }
 
   _reply(m, body) {
     const content = (typeof body === "string" ? body : JSON.stringify(body ?? "Done.")).slice(0, MAX_RESULT_CHARS);
+    if (m.late) return this.sendEvent(`Result of ${m.late}, tell the user now: ${content}`);
     this._send({ type: "tool_result", payload: { tool_call_id: m.tool_call_id, content } });
   }
 

@@ -66,6 +66,39 @@ export class UnitBuffer {
   }
 }
 
+// The server knows only the tools it was given. A call to any other tool, or with
+// an argument it did not expect, arrives without `call` but with the raw text.
+export function parseRawCall(text) {
+  const name = /<function\s+name="([^"]+)"/.exec(text || "")?.[1];
+  if (!name) return null;
+  const args = {};
+  for (const m of text.matchAll(/<param\s+name="([^"]+)"\s*(?:\/>|>([\s\S]*?)<\/param>)/g)) {
+    const body = String(m[2] ?? ""), cdata = /^\s*<!\[CDATA\[([\s\S]*)\]\]>\s*$/.exec(body);
+    args[m[1]] = cdata ? cdata[1] : body.replace(/&(lt|gt|quot|apos|amp);/g, (_, e) => ({ lt: "<", gt: ">", quot: '"', apos: "'", amp: "&" })[e]);
+  }
+  return { name, arguments: args };
+}
+
+// Raw arguments are all text: give them the types the tool declares.
+export function typeArgs(args, tool) {
+  const props = tool?.parameters?.properties || {}, out = {};
+  for (const [k, v] of Object.entries(args || {})) {
+    const type = props[k]?.type;
+    if (typeof v !== "string" || !type || type === "string") { out[k] = v; continue; }
+    if (type === "number" || type === "integer") { const n = Number(v); out[k] = v.trim() && Number.isFinite(n) ? n : v; }
+    else if (type === "boolean") out[k] = /^(true|yes|1)$/i.test(v.trim());
+    else { try { out[k] = JSON.parse(v); } catch { out[k] = v; } }
+  }
+  return out;
+}
+
+const toolGuide = (n) =>
+  `TOOLS: You can use all ${n} of Voxa's tools, not only the ones listed below. If no listed tool fits, call find_tools with ` +
+  "what you need, then use_tool with a name it returned. If you already know a tool's name, call use_tool with it right away. " +
+  "Never say that you don't have a tool unless find_tools found nothing. After a tool answers, tell the user the result.";
+// Its own past refusals would teach the model to refuse again.
+const withoutRefusals = (s) => s.replace(/^[^\n:]{1,30}: [^\n]*\b(don't|do not|can't|cannot) (have|find|access)\b[^\n]*\btools?\b[^\n]*\n?/gim, "");
+
 function toBase64(f32) {
   const b = new Uint8Array(f32.buffer, f32.byteOffset, f32.byteLength);
   let s = "";
@@ -90,7 +123,7 @@ export class MiniCpmSession {
     this.launcherUrl = launcherUrl || LAUNCHER_URL;
     this.noConfirm = new Set(Array.isArray(noConfirm) ? noConfirm : []);
     this.wanted = Array.isArray(tools) && tools.length ? tools : DEFAULT_TOOLS;
-    this.systemInstruction = String(systemInstruction || "You are Voxa, a concise desktop voice assistant.").slice(0, MAX_PROMPT_CHARS);
+    this.systemInstruction = String(systemInstruction || "You are Voxa, a concise desktop voice assistant.");
     this.toolBridge = toolBridge || null;
     this.localTools = (Array.isArray(localTools) ? localTools : []).filter((t) => t && t.name && typeof t.handler === "function");
     this._local = new Map(this.localTools.map((t) => [t.name, t]));
@@ -127,7 +160,7 @@ export class MiniCpmSession {
         mode: "full_duplex", fc_duplex: true, input_mode: "audio", generate_audio: true,
         // A tool call is written silently. Spreading it over a few seconds keeps the voice smooth.
         config: { unit_policy: { non_spoken_budgets_while_listening: [8], non_spoken_budgets_while_speaking: [4] } },
-        system: { segments: [{ kind: "text", type: "text", text: this.systemInstruction }], tools },
+        system: { segments: [{ kind: "text", type: "text", text: toolGuide(decls.length) + "\n\n" + withoutRefusals(this.systemInstruction).slice(0, MAX_PROMPT_CHARS) }], tools },
       } });
       this.ws.onmessage = (ev) => {
         let m; try { m = JSON.parse(ev.data); } catch { return; }
@@ -210,18 +243,27 @@ export class MiniCpmSession {
   }
 
   async _tool(m) {
-    let { name, arguments: args = {} } = m.call || {};
+    let { name, arguments: args = {} } = m.call || parseRawCall(m.full_text) || {};
     let out;
+    if (!name) { this._log("unreadable tool call: " + (m.error || "")); return this._reply(m, { error: "That tool call could not be read. Try again with find_tools." }); }
     if (name === "find_tools") {
       const found = searchTools(this._index, args.query).map(describeTool);
       this._log(`find_tools -> ${found.map((t) => t.name).join(", ") || "nothing"}`);
       return this._reply(m, found.length ? { tools: found } : { error: "No tool fits. Say that you cannot do it." });
     }
     if (name === "use_tool") {
-      name = String(args.name || ""); args = args.arguments ?? {};
+      const { name: wanted, arguments: inner = {}, ...loose } = args; // some calls put the arguments beside the name
+      name = String(wanted || ""); args = inner;
       if (typeof args === "string") { try { args = JSON.parse(args || "{}"); } catch { return this._reply(m, { error: "arguments must be a JSON object" }); } }
-      if (!this._index?.docs.some((d) => d.tool.name === name)) return this._reply(m, { error: `There is no tool called ${name}. Use find_tools first.` });
+      args = { ...loose, ...args };
     }
+    const known = this._index?.docs.find((d) => d.tool.name === name)?.tool;
+    if (!known) {
+      const near = searchTools(this._index || { docs: [] }, name).map(describeTool);
+      this._log(`no tool ${name}, offered ${near.map((t) => t.name).join(", ") || "nothing"}`);
+      return this._reply(m, { error: `There is no tool called ${name}.`, ...(near.length ? { closest: near, next: "Call use_tool with one of these if it fits." } : {}) });
+    }
+    args = typeArgs(args, known);
     const local = this._local.get(name);
     const ask = this._needsYes(name, args, !!local);
     if (ask) { this.on.tool(name, args, "running"); this.on.tool(name, args, "error", "waiting for your yes"); return this._reply(m, { needs_confirmation: ask }); }

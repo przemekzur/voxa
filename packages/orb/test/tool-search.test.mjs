@@ -28,4 +28,5 @@ test("a change runs only after the question was asked and the user answered", as
   s._saidAt = Date.now() + 5; s._heardAt = Date.now() + 10; await call("delete_task", { id: 2 }); assert.equal(ran.length, 1, "other arguments need their own yes");
   s._saidAt = Date.now() + 5; s._heardAt = Date.now() + 10; await call("delete_task", '{"id":2}'); assert.deepEqual(ran, ["list_tasks", "delete_task"]);
   await call("nope", {}); assert.match(sent.at(-1).error, /no tool called/);
+  await call("weather_today", {}); assert.equal(sent.at(-1).closest[0].name, "weather_now");
 });

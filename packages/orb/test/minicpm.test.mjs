@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { pickTools, UnitBuffer, base64FloatToInt16, MiniCpmSession } from "../src/js/minicpm.js";
+import { buildIndex } from "../src/js/tool-search.mjs";
+import { pickTools, parseRawCall, typeArgs, UnitBuffer, base64FloatToInt16, MiniCpmSession } from "../src/js/minicpm.js";
 
 test("offers only wanted tools, in order, within the size limit", () => {
   const d = [{ name: "b", description: "B" }, { name: "x", description: "no" }, { name: "a", description: "A" }, { name: "big", description: "", parameters: { type: "object", properties: { p: { description: "y".repeat(500) } } } }];
@@ -17,6 +18,7 @@ test("decodes float audio to int16 with clamping", () => {
 test("runs a tool call through the bridge and returns the result", async () => {
   const sent = [], seen = [];
   const s = new MiniCpmSession({ toolBridge: { call: async (n, a) => ({ result: { n, a } }) }, on: { tool: (n, a, p) => seen.push(n + ":" + p) } });
+  s._index = buildIndex([{ name: "weather_now", description: "Weather." }]);
   s._send = (o) => sent.push(o);
   await s._tool({ tool_call_id: "tc1", call: { name: "weather_now", arguments: { city: "Warsaw" } } });
   assert.deepEqual(seen, ["weather_now:running", "weather_now:done"]);
@@ -56,4 +58,16 @@ test("falls back to the default microphone when the saved one is gone", async ()
   globalThis.window = { AudioContext: class { createMediaStreamSource() { return node; } createScriptProcessor() { return node; } close() {} } };
   try { const m = new MicCapture({ deviceId: "old" }); await m.start(); assert.deepEqual(asked, ["old", "default"]); assert.equal(m.usedFallback, true); m.stop(); }
   finally { Object.defineProperty(globalThis, "navigator", nav); delete globalThis.window; }
+});
+
+test("runs a tool the server did not know, from the raw text of the call", async () => {
+  // As received on 30 Dec 2026: no `call`, only an error and the text. It used to run as a tool without a name.
+  const ran = [], sent = []; const s = new MiniCpmSession({ localTools: [{ name: "list_focus_candidates", description: "List running agents.", handler: () => "2 agents" }], toolBridge: { call: async (n, a) => { ran.push([n, a]); return { result: "playing" }; } } });
+  s._send = (o) => sent.push(o.payload.content); s._index = buildIndex([...s.localTools, { name: "vibeplay_vibe", description: "Play a vibe.", parameters: { type: "object", properties: { vibe: { type: "string" }, count: { type: "integer" } } } }]);
+  const raw = (t) => s._tool({ tool_call_id: "x", error: "no tool definition matched", full_text: t });
+  await raw('<function name="list_focus_candidates"></function>'); assert.equal(sent.at(-1), "2 agents");
+  await raw('<function name="vibeplay_vibe"><param name="vibe"><![CDATA[Vlakny Impulse]]></param><param name="count">3</param></function>'); assert.deepEqual(ran.at(-1), ["vibeplay_vibe", { vibe: "Vlakny Impulse", count: 3 }]);
+  await raw('<function name="use_tool"><param name="name">vibeplay_vibe</param><param name="vibe">calm</param></function>'); assert.deepEqual(ran.at(-1), ["vibeplay_vibe", { vibe: "calm" }]);
+  await raw("garbage"); assert.match(sent.at(-1), /could not be read/); assert.equal(ran.length, 2);
+  assert.equal(parseRawCall("no call"), null); assert.deepEqual(typeArgs({ on: "true", n: "x" }, { parameters: { properties: { on: { type: "boolean" }, n: { type: "number" } } } }), { on: true, n: "x" });
 });

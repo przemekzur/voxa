@@ -1,135 +1,145 @@
-<h1 align="center">Voxa</h1>
-
 <p align="center">
-  A private, local-first <b>voice assistant</b> that lives in a small floating orb on your desktop.<br/>
-  Talk to it, and it talks back — with tools, a notes brain, and the ability to build its own connectors.
+  <img src="docs/assets/hero.webp" alt="Voxa: a voice assistant that lives on your desktop. It can now run on your own graphics card." width="100%" />
 </p>
 
 <p align="center">
-  <em>Tauri · Windows / macOS / Linux · bring-your-own model · no cloud account required</em>
+  <a href="https://github.com/przemekzur/voxa/releases/latest"><img src="https://img.shields.io/github/v/release/przemekzur/voxa?label=download&color=ff8a2b" alt="Latest release" /></a>
+  <a href="https://github.com/przemekzur/voxa/actions/workflows/build.yml"><img src="https://github.com/przemekzur/voxa/actions/workflows/build.yml/badge.svg?branch=main" alt="Build status" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-ff8a2b" alt="MIT license" /></a>
 </p>
 
 <p align="center">
-  <img src="docs/assets/hero.png" alt="The Voxa orb glowing on the desktop" width="820" />
+  <b><a href="https://github.com/przemekzur/voxa/releases/latest">Download</a></b> ·
+  <a href="#run-it-on-your-own-graphics-card">Local model</a> ·
+  <a href="#what-you-can-say">What you can say</a> ·
+  <a href="#connectors">Connectors</a> ·
+  <a href="https://askvoxa.dev">Website</a>
 </p>
 
----
+Voxa is a small glowing orb that floats on your desktop. Tap it and talk. It answers out loud, you can interrupt it, and it can do things: search your notes, set timers, check the weather, look at your screen, play music.
 
-## What it is
-
-Voxa is a frameless, always-on-top **orb** you tap to start a realtime voice conversation. The model can call **tools** — and those tools come from a small local **connector harness** you run alongside it. Out of the box Voxa ships with a **local Markdown brain** (search and save your own notes by voice) and a growing set of connectors. There is **no proprietary backend** — your config, your notes, and your keys stay on your machine.
+It's free, open source, and has no server of its own. Your notes, keys and settings stay on your computer. You choose which voice model it uses, including one that runs entirely on your PC.
 
 <p align="center">
-  <img src="docs/assets/dock.png" alt="The Voxa dock — orb plus status panel" width="620" />
+  <img src="docs/assets/dock.png" alt="The Voxa orb and panel while listening and while speaking, using the local MiniCPM-o model" width="560" />
 </p>
 
-- 🗣️ **Realtime voice** — open-mic, low-latency, barge-in. **Gemini Live**, **OpenAI Realtime**, **MiniCPM-o 5.5** on your own GPU ([setup](docs/LOCAL-VOICE.md), experimental), or a **local daemon** (bring your own) — switchable in Settings or on the orb.
-- 🧠 **Local brain** — a folder of `.md` files Voxa can `search`/`read`/`save` by voice (offline, no API key). Point it at an Obsidian vault if you like.
-- 🌱 **Learns across sessions** — a local learning loop distills your conversations into dated notes and recalls the relevant ones next time. Dial it from `auto` to `off` — your call.
-- 🔌 **Connectors** — weather, web search, crypto, GitHub, Hacker News, Wikipedia, timers, lists, and more. Each is one small ES module.
-- 🛠️ **Self-extension** — Voxa can **forge new HTTP connectors by voice** ("build me a connector for the OpenWeather API"), safely, from a declarative spec.
-- 🎭 **Personas & skins** — pick from built-in "souls" and themeable orb skins/palettes, or add your own.
-- 🪟 **Cross-platform** — one Tauri app, built on Windows, macOS, and Linux in CI.
+## Run it on your own graphics card
 
-## Architecture
+**New in 1.6, experimental.** Voxa can talk through [MiniCPM-o 5.5](https://huggingface.co/openbmb/MiniCPM-o-5_5-gguf), an open voice model running on your PC. Your voice doesn't leave your computer, and it needs no API key.
 
-```mermaid
-flowchart LR
-  U([You]) -- "tap &amp; talk" --> Orb
-  Orb -- "voice / audio" --> Model["Realtime model<br/>Gemini Live · OpenAI · local daemon"]
-  Model -- "tool calls" --> Orb
-  Orb -- "GET/POST /api/voice/tools" --> Harness
-  subgraph Local["Your machine — no backend"]
-    Orb["🔮 Orb (Tauri)<br/><small>reads voxa-config.json</small>"]
-    Harness["Connector harness<br/>:3010 (loopback)"]
-    Harness --- Brain["🧠 memory<br/><small>.md notes</small>"]
-    Harness --- Conn["weather · search<br/>github · …"]
-    Harness --- Forge["🛠 forge<br/><small>build-agent</small>"]
-  end
-```
+<p align="center">
+  <img src="docs/assets/local-voice.webp" alt="Animation of the parts of the model that are active while it speaks" width="100%" />
+  <br/><sub>The model telling a story on a 16 GB card, recorded live. Blue parts were already on the graphics card. Orange parts were loaded from the SSD first.</sub>
+</p>
 
-The orb reads a local `voxa-config.json` and connects to the harness over a tiny HTTP contract (`GET/POST /api/voice/tools`). Any server speaking that contract is a valid tool source — so you can point Voxa at your own backend if you want.
+| | |
+|---|---|
+| **Needs** | An NVIDIA card with 16 GB, about 3 GB of free RAM and 19 GB of disk space. Tested on one Windows 11 PC with an RTX 5070 Ti |
+| **Can do** | Speak English, be interrupted mid-sentence, and use Voxa's tools. It asks before it changes, sends or deletes something |
+| **Can't do yet** | Speak most other languages. With tools on, the voice sometimes pauses. It's a small model, so check important answers |
+| **Setup** | You build its engine once. **[Step-by-step guide →](docs/LOCAL-VOICE.md)** |
 
-## What's new — Voxa learns (1.2 / 1.3)
+A tool that goes online, such as web search, still does.
 
-Voxa can now **carry context across sessions**. A local learning loop turns your
-conversations into durable memory and brings the relevant pieces back at the
-start of the next session — and a single dial controls how much it does.
+## Choose your voice model
 
-- **Learns from your conversations** — with learning on, the orb records the
-  turns of a session and hands them to the local harness
-  (`POST /api/learn/session`). Transcripts are written as plain JSON under the
-  harness `data/sessions/` folder and pruned on a retention window (30 days by
-  default; set `LEARN_RETENTION_DAYS` to change it).
-- **End-of-session debrief** — ending a long enough session first runs a short
-  debrief that files the facts and preferences worth keeping into Voxa's memory
-  tools.
-- **Daily learning notes** — a reflector distills recent sessions into dated
-  Markdown notes (`data/learnings/YYYY-MM-DD.md`). It can use your notes brain,
-  a Gemini REST call, or a key-free heuristic fallback — so it runs with or
-  without an API key.
-- **Session-start recall** — at the start of a new session the relevant
-  memories are fetched and folded into the system prompt, so Voxa picks up where
-  you left off instead of starting cold.
-- **A learning dial you control** — set `learning.mode` in `voxa-config.json`,
-  or say it out loud:
+| | Runs | You need | Good for |
+|---|---|---|---|
+| **MiniCPM-o 5.5** | On your PC | A 16 GB NVIDIA card | Privacy, English |
+| **Gemini Live** | Google's cloud | A [Gemini API key](https://aistudio.google.com/apikey), with a free tier | The easiest start, many languages |
+| **OpenAI Realtime** | OpenAI's cloud | An OpenAI API key | If you already use OpenAI |
+| **Your own** | Wherever you run it | A server that speaks Voxa's daemon protocol | Experiments |
 
-  | Mode | What it does |
-  | --- | --- |
-  | `auto` | Records sessions, debriefs, distills notes, and pre-fetches recall automatically. |
-  | `explicit` | No automatic capture or recall — the memory and debrief tools still work when you ask for them. |
-  | `off` | No automatic learning. |
+Click the name under **VOXA** on the orb to switch between Gemini and MiniCPM-o. The others are in Settings. The orb always shows which model is answering, and whether it's local or in the cloud.
 
-  Say **"set learning mode to explicit"** to switch modes, or **"give me a
-  learning report"** for the current mode and how many sessions are on file. The
-  spoken toggle writes a `voxa.learningMode` override that wins over the config
-  file until you clear it.
+## Get started
 
-It's **local-first**: transcripts and notes are plain files on your machine,
-retention-pruned, and the whole loop answers to one dial. (Reflection runs on
-its own schedule, and if you wire the reflector to a notes brain that ingests
-sessions, clearing the local files won't remove what that store already kept.)
+1. **Install [Node 18 or newer](https://nodejs.org).** Voxa's tools run on it.
+2. **[Download Voxa](https://github.com/przemekzur/voxa/releases/latest)**: `-setup.exe` or `.msi` for Windows, `.dmg` for macOS, `.AppImage`, `.deb` or `.rpm` for Linux. The installers aren't signed, so your system may show a warning.
+3. **Tap the orb**, paste a [Gemini API key](https://aistudio.google.com/apikey), allow the microphone, and talk.
 
-## Quick start
+To use the local model instead, follow the [local voice guide](docs/LOCAL-VOICE.md) and pick **MiniCPM-o 5.5** on the orb.
 
-**Prerequisites:** [Rust](https://rustup.rs) (stable), Node 18+. On Linux also: `libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf`.
+<details>
+<summary><b>Build it from source</b></summary>
+
+You need [Rust](https://rustup.rs) and Node 18+. On Linux also `libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf`.
 
 ```bash
-cd packages/orb
+git clone https://github.com/przemekzur/voxa.git
+cd voxa/packages/orb
 npm install
 npm run tauri dev         # or: npm run tauri build
 ```
 
-That's it — the orb **auto-starts the connector harness** (tools + memory brain, all connectors enabled out of the box) and stops it when you quit. Prefer to run the harness yourself? `cd packages/harness && npm install && npm start` — the orb detects it and won't start a second one.
+The orb starts the connector server by itself and stops it when you quit. More in the [platform notes](docs/PLATFORMS.md).
+</details>
 
-Tap the orb, paste a [Gemini API key](https://aistudio.google.com/apikey) when prompted (stored locally), allow the mic, and talk. Try: *"remember that the standup moved to 10am"*, then later *"what time is standup?"*
+## What you can say
 
-> 💡 **Gemini Live is free to use** in [Google AI Studio](https://aistudio.google.com/apikey) — create a key at no cost and the realtime voice model runs on the free tier. No billing setup required to get started.
+| Say | What happens |
+|---|---|
+| "Remember that the standup moved to 10am." | Saves a note in your brain folder |
+| "What time is the standup?" | Finds it again |
+| "Set a pasta timer for 9 minutes." | Starts a timer |
+| "How hot is my graphics card?" | Reads your PC's sensors |
+| "What's on the front page of Hacker News?" | Looks it up |
+| "Did the build pass?" | Checks GitHub Actions |
+| "Use the ice palette." | Changes its own colors |
+| "Build me a connector for the OpenWeather API." | Adds a new tool to itself |
 
-## Configure it
+Temperatures on Windows need a small sensor program such as LibreHardwareMonitor running.
 
-Everything is one tap from the orb's **gear**: skins, palettes, and layouts live right in the panel; **⚙ Settings…** opens voice **provider** (Gemini / OpenAI / local daemon), **voice model & voice**, **API keys**, **persona**, and the **brain folder** (with an *Open folder* button); **🔌 Connectors…** opens the connector manager as an app window (also at **http://localhost:3010**), where every connector ships **enabled by default** and *Enable all / Disable all* flips the whole set at once. Settings are written to `voxa-config.json` in your app-data dir.
+## How it works
 
 <p align="center">
-  <img src="docs/assets/settings.png" alt="Voxa Settings — provider, voice, persona, brain folder, and harness" width="440" />
+  <img src="docs/assets/how-it-works.png" alt="Diagram. You talk to the Voxa orb on your computer. The orb uses a local voice model, or a cloud model if you choose one, and calls 22 local connectors. Only some connectors go online." width="100%" />
 </p>
 
-## Customize & extend
+The orb talks to a small connector server on your computer (`localhost:3010`). It uses two calls, `GET` and `POST /api/voice/tools`, so you can point Voxa at your own server too.
 
-- 🔌 **[Add a connector →](docs/CONNECTORS.md)** — by voice (forge), by hand, or bring your own tool source.
-- 🎨 **[Skins & palettes →](docs/SKINS.md)** — theme the orb, or add a custom skin/palette in config (no recompile).
-- 🖥️ **[Platform notes →](docs/PLATFORMS.md)** — Windows / macOS / Linux build deps.
-- 🎭 **Personas** — pick or edit a "soul" in Settings; your edits are saved per-persona.
+## Connectors
+
+Voxa comes with 22 connectors and 103 tools. All are on by default, and you can turn each one off.
+
+| | |
+|---|---|
+| **Memory** | Notes as Markdown files, lists, observations. Works with an Obsidian vault |
+| **Everyday** | Timers, weather, currency, crypto prices, jokes and quotes |
+| **The web** | Web search, Wikipedia, Hacker News, X |
+| **Your computer** | Screen, system stats, Claude Code and other coding agents |
+| **Work** | GitHub, read-only |
+| **Music** | Spotify, VibeEngine |
+| **Make your own** | Forge builds new ones by voice, from a data-only description. It never runs code the model wrote |
+
+Some need a login or a key. **[Write your own connector →](docs/CONNECTORS.md)**
+
+## It can remember you
+
+With learning on, Voxa keeps short notes about your conversations and uses them next time. They're plain files on your computer. You can switch it to `auto`, `explicit` or `off`, also by voice. **[How learning works →](docs/LEARNING.md)**
+
+## Make it yours
 
 <p align="center">
-  <img src="docs/assets/skins.png" alt="Ten built-in Voxa orb skins, each with its own palette" width="900" />
-  <br/><sub>Ten built-in skins — each themeable across eight palettes, switchable live or by voice.</sub>
+  <img src="docs/assets/skins.png" alt="Ten built-in Voxa orb skins in different colors" width="100%" />
+  <br/><sub>Ten skins and eight color palettes. Switch them in the panel or by voice.</sub>
 </p>
+
+There are also seven personas, from a calm assistant to a gremlin, and you can edit each one. **[Skins and palettes →](docs/SKINS.md)**
+
+<details>
+<summary><b>See the settings</b></summary>
+<br/>
+<p align="center">
+  <img src="docs/assets/settings.png" alt="Voxa settings with MiniCPM-o 5.5 selected as the voice provider" width="620" />
+</p>
+
+Open them from the gear on the orb. They're saved in `voxa-config.json`. API keys are kept in the app's own storage, not in that file.
+</details>
 
 ## Status
 
-Early but real — voice (3 providers), the local brain, connectors, the forge build-agent, personas, skins, and cross-platform builds all work. Roadmap: the build-agent's gated code path, and a web cockpit. Issues and PRs welcome.
+Voxa is early, but real. Voice, notes, connectors, personas, skins and the installers for all three systems work. The local model is experimental. Issues and pull requests are welcome.
 
-## License
-
-[MIT](LICENSE).
+[MIT license](LICENSE)

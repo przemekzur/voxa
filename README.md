@@ -23,7 +23,7 @@ Voxa is a frameless, always-on-top **orb** you tap to start a realtime voice con
   <img src="docs/assets/dock.png" alt="The Voxa dock — orb plus status panel" width="620" />
 </p>
 
-- 🗣️ **Realtime voice** — open-mic, low-latency, barge-in. **Gemini Live**, **OpenAI Realtime**, or a **local daemon** (bring your own) — switchable in Settings.
+- 🗣️ **Realtime voice** — open-mic, low-latency, barge-in. **Gemini Live**, **OpenAI Realtime**, **MiniCPM-o 5.5** on your own GPU ([setup](docs/LOCAL-VOICE.md), experimental), or a **local daemon** (bring your own) — switchable in Settings or on the orb.
 - 🧠 **Local brain** — a folder of `.md` files Voxa can `search`/`read`/`save` by voice (offline, no API key). Point it at an Obsidian vault if you like.
 - 🌱 **Learns across sessions** — a local learning loop distills your conversations into dated notes and recalls the relevant ones next time. Dial it from `auto` to `off` — your call.
 - 🔌 **Connectors** — weather, web search, crypto, GitHub, Hacker News, Wikipedia, timers, lists, and more. Each is one small ES module.

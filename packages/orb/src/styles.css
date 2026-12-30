@@ -164,6 +164,16 @@ body.expanded .ic-expand { transform: rotate(180deg); }
   text-overflow: ellipsis;
 }
 body.idle .line { color: var(--muted); }
+/* A reason for not connecting must be readable in full, not cut to one line. */
+.line.err, body.idle .line.err { color: var(--text); white-space: normal; font-size: 11.5px; line-height: 1.2; margin: -3px 0 -8px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+/* Which voice model answers. */
+/* Name and voice model, stacked so the stats row above never collides with it. */
+.who { margin-left: auto; flex: 0 0 auto; min-width: 0; padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: right; cursor: pointer; display: flex; flex-direction: column; align-items: flex-end; line-height: 1.15; }
+.who:focus-visible { outline: 1px solid hsl(var(--accent)); outline-offset: 3px; border-radius: 4px; }
+.who .brand { margin: 0 -.34em 0 0; }
+.model { font-size: 9.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.who:hover .model { color: var(--text); }
+.model.local::before { content: ""; display: inline-block; width: 5px; height: 5px; border-radius: 50%; background: #0aac23; margin-right: 4px; vertical-align: 1px; }
 .line.user { color: var(--muted); font-style: italic; }
 body.expanded .line { display: none; }
 

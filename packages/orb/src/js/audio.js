@@ -34,15 +34,23 @@ export class MicCapture {
 
   async start() {
     if (this.active) return;
-    this.stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        channelCount: 1,
-        echoCancellation: this.echoCancellation,
-        noiseSuppression: this.noiseSuppression,
-        autoGainControl: this.autoGainControl,
-        ...(this.deviceId ? { deviceId: { exact: this.deviceId } } : {}),
-      },
-    });
+    const audio = {
+      channelCount: 1,
+      echoCancellation: this.echoCancellation,
+      noiseSuppression: this.noiseSuppression,
+      autoGainControl: this.autoGainControl,
+    };
+    const open = (extra) => navigator.mediaDevices.getUserMedia({ audio: { ...audio, ...extra } });
+    this.usedFallback = false;
+    try {
+      this.stream = await open(this.deviceId ? { deviceId: { exact: this.deviceId } } : {});
+    } catch (e) {
+      // The saved microphone is gone (unplugged, or its id changed): use the
+      // system default instead of refusing to talk.
+      if (!this.deviceId || !/^(OverconstrainedError|NotFoundError)$/.test(e?.name || "")) throw e;
+      this.usedFallback = true;
+      this.stream = await open({});
+    }
     this.ctx = new (window.AudioContext || window.webkitAudioContext)();
     this.source = this.ctx.createMediaStreamSource(this.stream);
     // ScriptProcessor is deprecated but zero-dependency and battle-tested in
